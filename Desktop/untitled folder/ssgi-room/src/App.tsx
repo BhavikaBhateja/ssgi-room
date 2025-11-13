@@ -437,6 +437,7 @@ import {
   mrt,
   output,
   transformedNormalView,
+  normalView,
   metalness,
   emissive,
   blendColor,
@@ -444,20 +445,22 @@ import {
 import { ssr } from "three/addons/tsl/display/SSRNode.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import { smaa } from "three/addons/tsl/display/SMAANode.js";
+import { ssgi } from "three/addons/tsl/display/SSGINode.js";
 
 function WebGPUPostProcessing() {
-  const { gl, scene, camera } = useThree();
+const { gl, scene, camera } = useThree();
   const renderer = gl as unknown as THREE.WebGPURenderer;
   const postProcessingRef = useRef<THREE.PostProcessing | null>(null);
 
   useEffect(() => {
     if (!renderer || !scene || !camera) return;
 
-    const scenePass = pass(scene, camera);
+    const scenePass = pass(scene, camera,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,});
+  
     scenePass.setMRT(
       mrt({
         output,
-        normal: transformedNormalView,
+        normal: normalView,
         metalness,
         emissive,
       })
@@ -470,11 +473,16 @@ function WebGPUPostProcessing() {
     const emissiveTex = scenePass.getTextureNode("emissive");
 
     const ssrPass = ssr(color, depth, normal, metal);
-    ssrPass.opacity.value = 0.8;
-    ssrPass.thickness.value = 0.03;
+    ssrPass.opacity.value = 0.6;
+    ssrPass.thickness.value = 0.015;
+    ssrPass.resolutionScale=0.65;
+    ssrPass.maxDistance.value=0.65;
+   
 
-    const bloomPass = bloom(emissiveTex, 0.25, 0.15, 0.6);
+    const bloomPass = bloom(emissiveTex, 0.3, 0.1, 0.2);
     const outputNode = smaa(blendColor(color.add(bloomPass), ssrPass));
+
+    
 
     const post = new THREE.PostProcessing(renderer);
     post.outputNode = outputNode;
@@ -485,9 +493,12 @@ function WebGPUPostProcessing() {
     };
   }, [renderer, scene, camera]);
 
-  useFrame(() => {
-    postProcessingRef.current?.render();
-  });
+   useFrame(({ gl }) => {
+    if (postProcessingRef.current) {
+      gl.clear();
+      postProcessingRef.current.render();
+    }
+  }, 1);
 
   return null;
 }
@@ -500,31 +511,28 @@ function Scene() {
       child.receiveShadow = true;
     }
   });
-  return <primitive object={scene}  />;
+  return <primitive object={scene} position={[0,-1,-2]} />;
 }
 
 function SunLight() {
   const lightRef = useRef<THREE.DirectionalLight>(null!);
   return (
-    <directionalLight
-      ref={lightRef}
-      position={[-50, 2,2]}
-      intensity={2}
-      color={"#FF8C00"}
-      castShadow
-         shadow-mapSize={[2048, 2048]} 
-        // shadow-camera-near={2}
-        // shadow-camera-far={100}
+   <directionalLight
+        position={[40, 5, -2]}
+        intensity={6}
+        castShadow
+        color={"#FF8C00"}
+        shadow-mapSize={[8192, 8192]}
+        shadow-camera-near={2}
+        shadow-camera-far={100}
         shadow-camera-top={3}
         shadow-camera-right={3}
         shadow-camera-bottom={-3}
         shadow-camera-left={-3}
-        // shadow-bias={-0.002}
-         shadow-mapSize-width={8192}   // ⬆ ultra-detailed shadows
-  shadow-mapSize-height={8192}
-  shadow-bias={-0.0001}         // lower bias = tighter contact shadows
-  shadow-radius={0.2}
-    />
+        shadow-bias={-0.002}
+      
+
+      />
   );
 }
 
@@ -532,6 +540,7 @@ export default function App() {
   const [frameloop, setFrameloop] =
     useState<"always" | "never" | "demand">("never");
   const canvasRef = useRef<HTMLCanvasElement>(null);
+const rendererRef = useRef<THREE.WebGPURenderer | null>(null);
 
   return (
     <div
@@ -545,20 +554,33 @@ export default function App() {
     >
       <Canvas
         ref={canvasRef}
-        camera={{ position: [-0.8, 2.5, 4], fov:55 }}
+        dpr={1,1.5}
+        camera={{ position: [18.6,-0,6,0],
+          near:0.1,
+          far:50,
+           fov:45,
+           }}
+           shadows="variance"
         frameloop={frameloop}
         style={{ width: "100%", height: "100%" }} // ✅ makes the canvas fill parent div
+
        gl={() => {
   const renderer = new THREE.WebGPURenderer({
     canvas: canvasRef.current!,
-    antialias: true,
+   powerPreference:"high-performance",
+    antialias:true,
+    alpha:false,
+    stencil:false,
   });
 
   renderer.init().then(() => {
     setFrameloop("always");
-    renderer.toneMapping = THREE.ACESFilmicToneMapping; // 4
+    // renderer.toneMapping = THREE.ACESFilmicToneMapping; // 4
     renderer.toneMappingExposure = 1; // ✅ move inside .then()
-    // renderer.physicallyCorrectLights = true; // optional realism boost
+   renderer.shadowMap.enabled = true;
+// renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+//     renderer.shadowMap.enabled=true;
   });
 
   return renderer;
@@ -571,9 +593,21 @@ export default function App() {
           <Scene />
           <SunLight />
           <WebGPUPostProcessing />
-          <OrbitControls enableDamping makeDefault />
+        <OrbitControls
+        // target={[2, -0.6, 0]}
+        // zoomSpeed={0.8}
+        screenSpacePanning={false}
+        dampingFactor={0.08}
+        maxPolarAngle={Math.PI / 1.75}
+        minPolarAngle={Math.PI / 2.7}
+        maxDistance={2.4}
+        minDistance={1}
+        minZoom={0.5}
+        maxZoom={1}
+      />
         </Suspense>
       </Canvas>
     </div>
   );
 }
+
